@@ -1,4 +1,4 @@
-name: Build KEDAR OS (APKs + Optional ISO Pipeline)
+name: Build KEDAR OS (APKs + ISO + Release + Website Sync)
 
 on:
   push:
@@ -16,12 +16,12 @@ on:
           - debug
           - release
       build_iso:
-        description: "Attempt ISO integration & build using iso_url, secret BLISS_ISO_URL, or GitHub Release tag 'base-iso'"
+        description: "Build KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso using iso_url, secret BLISS_ISO_URL, or Release tag 'base-iso'"
         required: false
         default: true
         type: boolean
       iso_url:
-        description: "Optional HTTPS URL to your approved Bliss OS source ISO"
+        description: "Optional HTTPS URL to your approved Bliss OS base ISO"
         required: false
         default: ""
         type: string
@@ -35,12 +35,19 @@ on:
         required: false
         default: true
         type: boolean
+      publish_release:
+        description: "Publish verified ISO to GitHub Release v1.0 and update website releaseInfo.ts"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
 
 env:
   WORK_DIR: ${{ runner.temp }}/KEDAR-OS-BUILD
+  ISO_NAME: KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso
+  RELEASE_TAG: v1.0
 
 jobs:
   validate-and-build-apks:
@@ -107,14 +114,32 @@ jobs:
           if-no-files-found: warn
 
   integrate-and-build-iso:
-    name: Integrate System Image & Build Hybrid ISO (Requires Approved Base ISO)
+    name: Integrate System Image, Build ISO, Validate & Publish Release
     needs: validate-and-build-apks
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_iso }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
+    permissions:
+      contents: write
+    outputs:
+      release_updated: ${{ steps.sync_site.outputs.updated }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check runner disk space before ISO extraction
+        run: |
+          df -h
+          AVAIL_KB="$(df -k "${{ runner.temp }}" | tail -n 1 | awk '{print $4}')"
+          AVAIL_GB="$((AVAIL_KB / 1024 / 1024))"
+          echo "Available space in runner temp: ${AVAIL_GB} GB"
+          if [ "$AVAIL_GB" -lt 12 ]; then
+            echo "ERROR: Need at least 12 GB free disk space to extract and repack Bliss OS system.sfs safely." >&2
+            exit 1
+          fi
 
       - name: Download compiled APKs from previous job
         uses: actions/download-artifact@v4
@@ -153,7 +178,7 @@ jobs:
             echo "Downloading approved base ISO over HTTPS..."
             curl -fSL --retry 3 -o "$TARGET_ISO" "$CHOSEN_URL"
           elif gh release view base-iso --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "Downloading approved base ISO from private/public GitHub Release tag 'base-iso'..."
+            echo "Downloading approved base ISO from GitHub Release tag 'base-iso'..."
             gh release download base-iso --repo "${{ github.repository }}" --pattern "*.iso" --dir "$WORK_DIR/source"
             FIRST_ISO="$(find "$WORK_DIR/source" -maxdepth 1 -type f -iname "*.iso" | head -n 1 || true)"
             if [ -z "$FIRST_ISO" ]; then
@@ -162,12 +187,18 @@ jobs:
             fi
             mv "$FIRST_ISO" "$TARGET_ISO"
           else
-            echo "::error::No approved base ISO source provided. Supply 'iso_url' (HTTPS), set secret BLISS_ISO_URL, or upload your Bliss OS .iso asset to a GitHub Release tagged 'base-iso'."
+            echo "::error::No approved base ISO source provided. Upload your Bliss OS .iso to a GitHub Release tagged 'base-iso', set repository secret BLISS_ISO_URL, or pass 'iso_url' (HTTPS) when running this workflow."
             exit 1
           fi
 
           ACTUAL_SHA="$(sha256sum "$TARGET_ISO" | awk '{print $1}')"
+          SIZE_BYTES="$(wc -c < "$TARGET_ISO" | tr -dc '0-9')"
+          echo "Base ISO size: $SIZE_BYTES bytes"
           echo "Base ISO SHA-256: $ACTUAL_SHA" | tee "$WORK_DIR/reports/source_download_sha256.txt"
+          if [ "$SIZE_BYTES" -lt 104857600 ]; then
+            echo "ERROR: Downloaded base ISO is smaller than 100 MB ($SIZE_BYTES bytes). Refusing to build from a non-ISO or truncated file." >&2
+            exit 1
+          fi
           if [ -n "$EXPECTED_SHA" ]; then
             echo "$EXPECTED_SHA  $TARGET_ISO" | sha256sum -c -
           fi
@@ -184,29 +215,201 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$WORK_DIR"
 
       - name: Master hybrid UEFI/BIOS ISO with xorriso
-        run: bash kedar-os/scripts/06_build_iso.sh "$WORK_DIR"
+        run: |
+          bash kedar-os/scripts/06_build_iso.sh "$WORK_DIR"
+          rm -rf "$WORK_DIR/working/sfs_extract" "$WORK_DIR/source/base.iso"
 
       - name: Validate final ISO structure & prove APKs are embedded
         run: |
           sudo bash kedar-os/scripts/07_validate_iso.sh \
-            "$WORK_DIR/output/KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso" \
+            "$WORK_DIR/output/$ISO_NAME" \
             "$WORK_DIR"
           sudo chown -R "$(id -u):$(id -g)" "$WORK_DIR"
 
-      - name: Preliminary headless QEMU smoke test (optional; NOT Acer hardware proof)
+      - name: Preliminary headless QEMU smoke test (NOT Acer hardware proof)
         if: ${{ inputs.run_qemu_smoke_test }}
         run: |
-          bash kedar-os/scripts/10_qemu_smoke_test.sh \
-            "$WORK_DIR/output/KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso" \
-            "$WORK_DIR" auto || true
+          if ! bash kedar-os/scripts/10_qemu_smoke_test.sh \
+            "$WORK_DIR/output/$ISO_NAME" \
+            "$WORK_DIR" auto; then
+            echo "WARN: QEMU smoke test reported a warning/failure; inspect reports/10_qemu_stderr.log" >> "$WORK_DIR/reports/10_qemu_summary.txt"
+          fi
 
-      - name: Upload final ISO, SHA-256 checksum & 6-stage validation report
+      - name: Record verified final ISO metrics
+        id: iso_meta
+        run: |
+          ISO_PATH="$WORK_DIR/output/$ISO_NAME"
+          BYTES="$(wc -c < "$ISO_PATH" | tr -dc '0-9')"
+          HUMAN_SIZE="$(du -h "$ISO_PATH" | awk '{print $1}')"
+          SHA256="$(sha256sum "$ISO_PATH" | awk '{print $1}')"
+          echo "bytes=$BYTES" >> "$GITHUB_OUTPUT"
+          echo "human_size=$HUMAN_SIZE" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "release_date=$(date -u '+%Y-%m-%d')" >> "$GITHUB_OUTPUT"
+          echo "Verified ISO: $ISO_NAME ($HUMAN_SIZE / $BYTES bytes)"
+          echo "Verified SHA-256: $SHA256"
+
+      - name: Upload final ISO, SHA-256 checksum & 6-stage validation report as Actions artifact
         uses: actions/upload-artifact@v4
         with:
           name: kedar-os-final-iso
           path: |
-            ${{ env.WORK_DIR }}/output/KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso
-            ${{ env.WORK_DIR }}/output/KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso.sha256
+            ${{ env.WORK_DIR }}/output/${{ env.ISO_NAME }}
+            ${{ env.WORK_DIR }}/output/${{ env.ISO_NAME }}.sha256
             ${{ env.WORK_DIR }}/reports/
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish verified ISO as GitHub Release asset
+        id: publish_rel
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BYTES: ${{ steps.iso_meta.outputs.bytes }}
+          HUMAN_SIZE: ${{ steps.iso_meta.outputs.human_size }}
+          SHA256: ${{ steps.iso_meta.outputs.sha256 }}
+        run: |
+          MAX_GH_BYTES=2147483648
+          if [ "$BYTES" -ge "$MAX_GH_BYTES" ]; then
+            echo "::warning::ISO is $BYTES bytes (>= 2 GiB GitHub Release asset limit). Download from Actions artifact instead or host on external HTTPS storage."
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          NOTES_FILE="$WORK_DIR/reports/release_notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ## KEDAR OS — Ultimate Gaming Edition 1.0 (x86_64)
+
+          - **File:** \`$ISO_NAME\`
+          - **Size:** $HUMAN_SIZE ($BYTES bytes)
+          - **SHA-256:** \`$SHA256\`
+          - **Structural Validation (\`07_validate_iso.sh\`):** PASS (El Torito + embedded APKs verified inside final ISO)
+          - **Physical Hardware Boot Testing (Acer Aspire R3-131T):** NOT TESTED — always boot from an 8 GB Live USB first and never format internal eMMC.
+
+          Verify checksum before flashing:
+          \`\`\`bash
+          sha256sum "$ISO_NAME"
+          \`\`\`
+          EOF
+
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              "$WORK_DIR/output/$ISO_NAME" \
+              "$WORK_DIR/output/$ISO_NAME.sha256" \
+              "$WORK_DIR/reports/BUILD_REPORT.md" \
+              "$WORK_DIR/reports/07_iso_validation.txt" \
+              --repo "${{ github.repository }}" --clobber
+            gh release edit "$RELEASE_TAG" --notes-file "$NOTES_FILE" --repo "${{ github.repository }}"
+          else
+            gh release create "$RELEASE_TAG" \
+              "$WORK_DIR/output/$ISO_NAME" \
+              "$WORK_DIR/output/$ISO_NAME.sha256" \
+              "$WORK_DIR/reports/BUILD_REPORT.md" \
+              "$WORK_DIR/reports/07_iso_validation.txt" \
+              --repo "${{ github.repository }}" \
+              --title "KEDAR OS — Ultimate Gaming Edition 1.0" \
+              --notes-file "$NOTES_FILE"
+          fi
+
+          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/$RELEASE_TAG/$ISO_NAME"
+          curl -fsSLI "$DOWNLOAD_URL" >/dev/null
+          echo "download_url=$DOWNLOAD_URL" >> "$GITHUB_OUTPUT"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "Published & verified Release URL: $DOWNLOAD_URL"
+
+      - name: Update website releaseInfo.ts with verified Release URL, size & SHA-256
+        id: sync_site
+        if: ${{ steps.publish_rel.outputs.published == 'true' }}
+        env:
+          DOWNLOAD_URL: ${{ steps.publish_rel.outputs.download_url }}
+          HUMAN_SIZE: ${{ steps.iso_meta.outputs.human_size }}
+          BYTES: ${{ steps.iso_meta.outputs.bytes }}
+          SHA256: ${{ steps.iso_meta.outputs.sha256 }}
+          REL_DATE: ${{ steps.iso_meta.outputs.release_date }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          p = Path("src/data/releaseInfo.ts")
+          text = p.read_text(encoding="utf-8")
+          url = os.environ["DOWNLOAD_URL"]
+          size_label = f"{os.environ['HUMAN_SIZE']} ({int(os.environ['BYTES']):,} bytes)"
+          sha = os.environ["SHA256"]
+          rdate = os.environ["REL_DATE"]
+
+          text = re.sub(r"isoReady:\s*(false|true)", "isoReady: true", text, count=1)
+          text = re.sub(r"isoDownloadUrl:\s*'[^']*'", f"isoDownloadUrl: '{url}'", text, count=1)
+          text = re.sub(r"isoSizeLabel:\s*'[^']*'", f"isoSizeLabel: '{size_label}'", text, count=1)
+          text = re.sub(r"isoSha256:\s*'[^']*'", f"isoSha256: '{sha}'", text, count=1)
+          text = re.sub(r"releaseDate:\s*'[^']*'", f"releaseDate: '{rdate}'", text, count=1)
+          p.write_text(text, encoding="utf-8")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/data/releaseInfo.ts
+          if git diff --cached --quiet; then
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "Publish verified KEDAR OS 1.0 ISO release metadata"
+            git push origin HEAD:main
+            echo "updated=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy-updated-website:
+    name: Redeploy GitHub Pages Website with Verified ISO Link
+    needs: integrate-and-build-iso
+    if: ${{ needs.integrate-and-build-iso.outputs.release_updated == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out updated main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies & build site
+        env:
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/
+        run: |
+          npm install
+          npm run build
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload built dist artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Verify live public website responds HTTP 200
+        env:
+          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            CODE="$(curl -sS -o /dev/null -w "%{http_code}" -L "$SITE_URL" || echo "000")"
+            echo "Attempt $attempt: $SITE_URL -> HTTP $CODE"
+            if [ "$CODE" = "200" ]; then
+              echo "Verified live public website: $SITE_URL"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::warning::Site deployed to $SITE_URL, but HTTP 200 check timed out."

@@ -91,7 +91,7 @@ Uses `boot_layout.env` (never assumes root `efi.img`). Creating an ISO file does
 ### Step 7: Structural Validation & Proof-of-Inclusion
 
 ```bash
-sudo bash kedar-os/scripts/07_validate_iso.sh "$WORK_DIR/output/KEDAR-OS-ULTIMATE-GAMING-EDITION.iso" "$WORK_DIR"
+sudo bash kedar-os/scripts/07_validate_iso.sh "$WORK_DIR/output/KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso" "$WORK_DIR"
 ```
 
 Verifies ISO9660, El Torito boot records, and extracts the final ISO's `system.sfs`/`system.img` read-only to prove all 3 APKs and KEDAR system files are physically embedded.
@@ -99,7 +99,7 @@ Verifies ISO9660, El Torito boot records, and extracts the final ISO's `system.s
 ### Step 8: Preliminary Headless QEMU Smoke Test (Optional)
 
 ```bash
-bash kedar-os/scripts/10_qemu_smoke_test.sh "$WORK_DIR/output/KEDAR-OS-ULTIMATE-GAMING-EDITION.iso" "$WORK_DIR" auto
+bash kedar-os/scripts/10_qemu_smoke_test.sh "$WORK_DIR/output/KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso" "$WORK_DIR" auto
 ```
 
 Verifies basic kernel/initrd initialization under QEMU only. **Physical Acer Aspire R3-131T boot testing remains `NOT TESTED` until performed via Live USB** (see `RECOVERY_GUIDE.md`).

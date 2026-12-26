@@ -44,6 +44,7 @@ if [ -z "${EFI_IMG_REL:-}" ] && [ -z "${ISOLINUX_BIN_REL:-}" ]; then
 fi
 
 mkdir -p "$WORK_DIR/output" "$WORK_DIR/reports"
+rm -f "$OUT_ISO" "$OUT_ISO.sha256"
 
 XORRISO_ARGS=(
   -as mkisofs
@@ -51,7 +52,7 @@ XORRISO_ARGS=(
   -full-iso9660-filenames
   -joliet
   -rock
-  -volid "KEDAR_OS_2_0"
+  -volid "KEDAR_OS_1_0"
 )
 
 # Legacy BIOS El Torito boot (only if detected in real source ISO)
@@ -77,7 +78,7 @@ fi
 XORRISO_ARGS+=( -output "$OUT_ISO" "$ISO_ROOT" )
 
 {
-  echo "=== Building KEDAR-OS-ULTIMATE-GAMING-EDITION.iso ==="
+  echo "=== Building KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso ==="
   echo "Detected BIOS loader: ${ISOLINUX_BIN_REL:-none}"
   echo "Detected EFI image:   ${EFI_IMG_REL:-none}"
   echo "Detected kernel:      $KERNEL_REL"
