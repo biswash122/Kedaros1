@@ -1,0 +1,6 @@
+{
+  "name": "KEDAR OS — Ultimate Gaming Edition",
+  "description": "Engineering workbench, source project generator, wallpaper studio, and ISO inspection hub for KEDAR OS targeting the Acer Aspire R3-131T.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

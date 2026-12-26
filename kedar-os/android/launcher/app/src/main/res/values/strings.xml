@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KEDAR Desktop</string>
+    <string name="shortcut_gaming">Gaming Center</string>
+    <string name="shortcut_store">KEDAR STORE</string>
+    <string name="shortcut_wallpaper">Wallpaper</string>
+    <string name="shortcut_wifi">Wi-Fi</string>
+    <string name="shortcut_display">Display</string>
+    <string name="search_hint">Search installed applications...</string>
+</resources>

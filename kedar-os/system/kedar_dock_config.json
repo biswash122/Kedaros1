@@ -1,0 +1,19 @@
+{
+  "dockVersion": "2.0",
+  "position": "bottom",
+  "iconSizeDp": 44,
+  "translucentEffects": "lightweight",
+  "lowMemoryBlurDisabled": true,
+  "pinnedShortcuts": [
+    { "id": "home", "label": "Home", "category": "System" },
+    { "id": "browser", "label": "Browser", "category": "Internet" },
+    { "id": "files", "label": "Files", "category": "Utilities" },
+    { "id": "roblox", "label": "Roblox", "package": "com.roblox.client", "category": "Gaming" },
+    { "id": "gaming_center", "label": "Gaming Center", "package": "com.kedar.gamingcenter", "category": "Gaming" },
+    { "id": "store", "label": "KEDAR STORE", "package": "com.kedar.store", "category": "Utilities" },
+    { "id": "settings", "label": "Settings", "category": "System" },
+    { "id": "gallery", "label": "Gallery", "category": "Media" },
+    { "id": "music", "label": "Music", "category": "Media" },
+    { "id": "terminal", "label": "Terminal", "category": "Development" }
+  ]
+}

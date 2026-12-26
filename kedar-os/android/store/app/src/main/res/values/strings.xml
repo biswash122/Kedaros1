@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KEDAR STORE</string>
+    <string name="search_hint">Search verified apps or packages...</string>
+    <string name="action_sync">Sync F-Droid</string>
+    <string name="action_gaming_center">Gaming Center</string>
+    <string name="action_install">Download &amp; Install</string>
+    <string name="action_app_settings">App Settings</string>
+    <string name="action_uninstall">Uninstall</string>
+    <string name="detail_placeholder_title">Select an application</string>
+</resources>

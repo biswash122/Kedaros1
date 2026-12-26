@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.KedarGamingCenter" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/kedar_midnight_navy</item>
+        <item name="android:statusBarColor">@color/kedar_midnight_navy</item>
+        <item name="android:navigationBarColor">@color/kedar_midnight_navy</item>
+        <item name="android:colorAccent">@color/kedar_electric_blue</item>
+    </style>
+</resources>

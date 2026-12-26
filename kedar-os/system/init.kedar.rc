@@ -1,0 +1,8 @@
+# KEDAR OS — Optional System Init Hook (Android-x86 / Bliss integration)
+# Preserves SELinux enforcing, thermal protection, and core Android services.
+
+on property:sys.boot_completed=1
+    # Record safe KEDAR branding property (non-spoofing)
+    setprop persist.kedar.profile balanced
+    # Log thermal zone availability without altering thermal governors
+    start logd

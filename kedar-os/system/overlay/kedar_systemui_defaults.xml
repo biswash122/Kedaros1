@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kedar_overlay_surface">#FF080B18</color>
+    <color name="kedar_overlay_panel">#FF101A35</color>
+    <color name="kedar_overlay_accent">#FF278BFF</color>
+    <color name="kedar_overlay_secondary">#FF873CFF</color>
+    <bool name="config_enableTranslucentDecor">true</bool>
+    <bool name="config_showNavigationBar">true</bool>
+</resources>

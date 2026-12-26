@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kedar_midnight_navy">#FF080B18</color>
+    <color name="kedar_deep_blue">#FF101A35</color>
+    <color name="kedar_electric_blue">#FF278BFF</color>
+    <color name="kedar_neon_purple">#FF873CFF</color>
+    <color name="kedar_violet">#FFB15CFF</color>
+    <color name="kedar_white">#FFF4F6FF</color>
+    <color name="kedar_silver">#FFAAB3CC</color>
+</resources>

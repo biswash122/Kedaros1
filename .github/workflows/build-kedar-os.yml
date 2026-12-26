@@ -1,0 +1,212 @@
+name: Build KEDAR OS (APKs + Optional ISO Pipeline)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      build_variant:
+        description: "Android APK build variant (debug is pre-signed for testing; release is unsigned unless keystore secrets are configured)"
+        required: false
+        default: "debug"
+        type: choice
+        options:
+          - debug
+          - release
+      build_iso:
+        description: "Attempt ISO integration & build using iso_url, secret BLISS_ISO_URL, or GitHub Release tag 'base-iso'"
+        required: false
+        default: true
+        type: boolean
+      iso_url:
+        description: "Optional HTTPS URL to your approved Bliss OS source ISO"
+        required: false
+        default: ""
+        type: string
+      iso_sha256:
+        description: "Optional expected SHA-256 checksum for the base ISO (recommended)"
+        required: false
+        default: ""
+        type: string
+      run_qemu_smoke_test:
+        description: "Run preliminary headless QEMU boot smoke test after ISO validation"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  WORK_DIR: ${{ runner.temp }}/KEDAR-OS-BUILD
+
+jobs:
+  validate-and-build-apks:
+    name: Validate Project & Build 3 Native Android APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Run automated source, manifest, XML, JSON, script & security checks
+        run: python3 kedar-os/scripts/validate_project.py
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK (API 34 + Build-Tools 34.0.0)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
+
+      - name: Set up Gradle 8.5
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.5"
+
+      - name: Compile & verify KedarGamingCenter, KedarLauncher, and KedarStore APKs
+        env:
+          KEDAR_BUILD_VARIANT: ${{ inputs.build_variant || 'debug' }}
+        run: |
+          chmod +x kedar-os/scripts/*.sh
+          bash kedar-os/scripts/04_build_android_apps.sh "$WORK_DIR"
+          (cd "$WORK_DIR/working/apks" && sha256sum *.apk > SHA256SUMS.txt)
+
+      - name: Package clean source bundle ZIP
+        run: |
+          mkdir -p "$WORK_DIR/output"
+          zip -r "$WORK_DIR/output/kedar-os-ultimate-gaming-edition-source.zip" . \
+            -x ".git/*" "node_modules/*" "dist/*" \
+            "kedar-os/android/*/app/build/*" "kedar-os/android/.gradle/*" "kedar-os/android/*/.gradle/*"
+          (cd "$WORK_DIR/output" && sha256sum kedar-os-ultimate-gaming-edition-source.zip > kedar-os-ultimate-gaming-edition-source.zip.sha256)
+
+      - name: Upload compiled APKs & checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: kedar-os-apks
+          path: |
+            ${{ env.WORK_DIR }}/working/apks/*.apk
+            ${{ env.WORK_DIR }}/working/apks/SHA256SUMS.txt
+            ${{ env.WORK_DIR }}/reports/04_apk_verification.txt
+          if-no-files-found: error
+
+      - name: Upload source ZIP & build report
+        uses: actions/upload-artifact@v4
+        with:
+          name: kedar-os-source-and-reports
+          path: |
+            ${{ env.WORK_DIR }}/output/kedar-os-ultimate-gaming-edition-source.zip
+            ${{ env.WORK_DIR }}/output/kedar-os-ultimate-gaming-edition-source.zip.sha256
+            ${{ env.WORK_DIR }}/reports/
+          if-no-files-found: warn
+
+  integrate-and-build-iso:
+    name: Integrate System Image & Build Hybrid ISO (Requires Approved Base ISO)
+    needs: validate-and-build-apks
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_iso }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download compiled APKs from previous job
+        uses: actions/download-artifact@v4
+        with:
+          name: kedar-os-apks
+          path: ${{ env.WORK_DIR }}/working/apks
+
+      - name: Install ISO, SquashFS, ext4, and QEMU build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            p7zip-full xorriso genisoimage squashfs-tools e2fsprogs dosfstools \
+            file curl ca-certificates qemu-system-x86 ovmf
+
+      - name: Obtain approved base ISO securely (input URL -> secret URL -> GitHub Release 'base-iso')
+        id: fetch_iso
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_URL: ${{ inputs.iso_url }}
+          SECRET_URL: ${{ secrets.BLISS_ISO_URL }}
+          EXPECTED_SHA: ${{ inputs.iso_sha256 || secrets.BLISS_ISO_SHA256 }}
+        run: |
+          chmod +x kedar-os/scripts/*.sh
+          mkdir -p "$WORK_DIR/source" "$WORK_DIR/reports"
+          CHOSEN_URL="${INPUT_URL:-$SECRET_URL}"
+          TARGET_ISO="$WORK_DIR/source/base.iso"
+
+          if [ -n "$CHOSEN_URL" ]; then
+            case "$CHOSEN_URL" in
+              https://*) ;;
+              *)
+                echo "ERROR: Base ISO URL must use https:// only." >&2
+                exit 1
+                ;;
+            esac
+            echo "Downloading approved base ISO over HTTPS..."
+            curl -fSL --retry 3 -o "$TARGET_ISO" "$CHOSEN_URL"
+          elif gh release view base-iso --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Downloading approved base ISO from private/public GitHub Release tag 'base-iso'..."
+            gh release download base-iso --repo "${{ github.repository }}" --pattern "*.iso" --dir "$WORK_DIR/source"
+            FIRST_ISO="$(find "$WORK_DIR/source" -maxdepth 1 -type f -iname "*.iso" | head -n 1 || true)"
+            if [ -z "$FIRST_ISO" ]; then
+              echo "ERROR: Release 'base-iso' exists, but contains no .iso asset." >&2
+              exit 1
+            fi
+            mv "$FIRST_ISO" "$TARGET_ISO"
+          else
+            echo "::error::No approved base ISO source provided. Supply 'iso_url' (HTTPS), set secret BLISS_ISO_URL, or upload your Bliss OS .iso asset to a GitHub Release tagged 'base-iso'."
+            exit 1
+          fi
+
+          ACTUAL_SHA="$(sha256sum "$TARGET_ISO" | awk '{print $1}')"
+          echo "Base ISO SHA-256: $ACTUAL_SHA" | tee "$WORK_DIR/reports/source_download_sha256.txt"
+          if [ -n "$EXPECTED_SHA" ]; then
+            echo "$EXPECTED_SHA  $TARGET_ISO" | sha256sum -c -
+          fi
+
+      - name: Verify base ISO checksum & inspect real OS / boot layout
+        run: |
+          bash kedar-os/scripts/01_verify_iso.sh "$WORK_DIR/source/base.iso" "$WORK_DIR/reports"
+          sudo bash kedar-os/scripts/03_inspect_and_extract_iso.sh "$WORK_DIR/source/base.iso" "$WORK_DIR"
+          sudo chown -R "$(id -u):$(id -g)" "$WORK_DIR"
+
+      - name: Integrate APKs, init.kedar.rc, overlays, dock config & wallpapers
+        run: |
+          sudo bash kedar-os/scripts/05_integrate_system_overlay.sh "$WORK_DIR"
+          sudo chown -R "$(id -u):$(id -g)" "$WORK_DIR"
+
+      - name: Master hybrid UEFI/BIOS ISO with xorriso
+        run: bash kedar-os/scripts/06_build_iso.sh "$WORK_DIR"
+
+      - name: Validate final ISO structure & prove APKs are embedded
+        run: |
+          sudo bash kedar-os/scripts/07_validate_iso.sh \
+            "$WORK_DIR/output/KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso" \
+            "$WORK_DIR"
+          sudo chown -R "$(id -u):$(id -g)" "$WORK_DIR"
+
+      - name: Preliminary headless QEMU smoke test (optional; NOT Acer hardware proof)
+        if: ${{ inputs.run_qemu_smoke_test }}
+        run: |
+          bash kedar-os/scripts/10_qemu_smoke_test.sh \
+            "$WORK_DIR/output/KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso" \
+            "$WORK_DIR" auto || true
+
+      - name: Upload final ISO, SHA-256 checksum & 6-stage validation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: kedar-os-final-iso
+          path: |
+            ${{ env.WORK_DIR }}/output/KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso
+            ${{ env.WORK_DIR }}/output/KEDAR-OS-Ultimate-Gaming-Edition-1.0-x86_64.iso.sha256
+            ${{ env.WORK_DIR }}/reports/
+          if-no-files-found: error
+          retention-days: 30

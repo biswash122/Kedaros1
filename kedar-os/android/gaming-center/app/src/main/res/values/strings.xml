@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KEDAR Gaming Center</string>
+    <string name="tagline">POWER YOUR PLAY. Built for immersion. Designed for performance.</string>
+    <string name="section_profiles">Performance Profiles</string>
+    <string name="profile_balanced">Balanced</string>
+    <string name="profile_gaming">Gaming</string>
+    <string name="profile_battery">Battery Saver</string>
+    <string name="profile_low_memory">Low Memory</string>
+    <string name="section_games">Game Library</string>
+    <string name="launch_roblox">Launch Official Roblox</string>
+    <string name="open_store">Open KEDAR STORE</string>
+    <string name="section_diagnostics">System &amp; Hardware Diagnostics</string>
+    <string name="section_errors">Diagnostic &amp; Error Log</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="action_export">Export</string>
+    <string name="action_settings">Settings</string>
+</resources>

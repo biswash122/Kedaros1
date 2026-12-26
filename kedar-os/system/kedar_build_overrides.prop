@@ -1,0 +1,9 @@
+# KEDAR OS Safe Metadata Properties
+# IMPORTANT: Do NOT spoof ro.build.version.release, ro.build.version.sdk, or CPU ABIs.
+
+ro.kedar.name=KEDAR OS
+ro.kedar.edition=Ultimate Gaming Edition
+ro.kedar.version=2.0
+ro.kedar.target.device=Acer Aspire R3-131T
+ro.kedar.target.gpu=Intel HD Graphics 400 (0x22b1)
+ro.kedar.tagline=Power your play.
